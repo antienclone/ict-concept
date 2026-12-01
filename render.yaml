@@ -5,22 +5,22 @@ services:
     name: ict-alert-bot
     runtime: python
     region: frankfurt          # KHÔNG chọn region Mỹ: Binance chặn IP Mỹ (HTTP 451)
-    plan: starter              # free sẽ ngủ sau 15 phút không có request -> bỏ lỡ setup
+    plan: free                 # free ngủ sau 15 phút không có request -> dùng UptimeRobot ping /health mỗi 5 phút
     buildCommand: pip install -r requirements-bot.txt
     startCommand: python -m bot
     healthCheckPath: /health
     numInstances: 1            # chỉ 1 instance, chạy 2 cái sẽ gửi tin trùng
-    disk:                      # giữ SQLite qua các lần deploy/restart (không gửi trùng setup)
-      name: data
-      mountPath: /var/data
-      sizeGB: 1
+    # Free không có disk: SQLite nằm ở /tmp, mất mỗi lần restart/deploy.
+    # Nâng lên starter thì bật lại disk (mountPath /var/data, DB_PATH=/var/data/bot_signals.sqlite).
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
       - key: HOST
         value: 0.0.0.0
       - key: DB_PATH
-        value: /var/data/bot_signals.sqlite
+        value: /tmp/bot_signals.sqlite
+      - key: STARTUP_RESEND_MAX_MIN   # DB mất khi restart -> không gửi lại setup cũ hơn 30 phút
+        value: "30"
       - key: MPLCONFIGDIR
         value: /tmp/mpl
       - key: PRESET

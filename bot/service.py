@@ -219,6 +219,16 @@ class Service:
         # setup còn hiệu lực nhưng chưa từng gửi (xuất hiện lúc bot tắt)
         active = runner.order or (runner.pos.setup if runner.pos else None)
         if active is not None and self.store.get(Store.sid(spec.name, active)) is None:
+            age_min = (time.time() * 1000 - active.created_t) / 60000 - 15
+            lim = self.st.startup_resend_max_min
+            if lim > 0 and age_min > lim:
+                # nhiều khả năng đã gửi trước khi restart (DB bị mất) -> chỉ ghi DB để theo dõi tiếp, không gửi lại
+                log.info("%s: setup %s cũ %.0f phút > %d -> không gửi lại", spec.name, active.dir, age_min, lim)
+                self.store.insert_setup(spec.name, active, None)
+                if runner.pos is not None:
+                    self.store.update(Store.sid(spec.name, active), status="filled",
+                                      fill_price=runner.pos.fill_price)
+                return
             await self._send_setup(ss, {"setup": active, "vol_ratio": None, "crt": None},
                                    note=" <i>(phát hiện khi khởi động)</i>")
             if runner.pos is not None:

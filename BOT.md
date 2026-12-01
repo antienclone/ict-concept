@@ -49,30 +49,31 @@ Kỳ vọng từ backtest: khoảng 3.5 setup/tháng cho cả rổ, WR khoảng 
    ```
    Trên Mac có thể để chạy trong `tmux`/`screen`, nhưng máy ngủ thì bot dừng. Khi bật lại, bot sẽ báo bù (xem phần Lưu ý).
 
-## Deploy lên Render
+## Deploy lên Render (gói Free)
 
-Repo có sẵn `render.yaml`, cấu hình gồm:
-- Web Service gói Starter, region Frankfurt
-- Disk 1GB để lưu SQLite
-- Có kiểm tra health
+File `render.yaml` cấu hình sẵn: Web Service gói **Free**, region Frankfurt, có health check `/health`.
 
-Các bước:
-1. Render Dashboard → **New → Blueprint** → kết nối GitHub → chọn repo `ict-concept`.
-2. Render sẽ hỏi `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID`, điền giống `.env`. `ADMIN_TOKEN` được tạo tự động.
-3. Bấm **Apply**. Build xong, bot nạp dữ liệu khoảng 1–2 phút rồi gửi "🤖 ICT bot đã chạy" lên channel.
-4. Kiểm tra:
-   - Mở `https://<tên-service>.onrender.com/health`. Bình thường sẽ thấy `"healthy": true, "issues": []`.
-   - Theo dõi 24/7: dùng UptimeRobot (miễn phí), loại Keyword, URL `/health`, báo động khi **không** có chữ `"healthy":true`.
-   - Gửi tin thử: `curl -X POST -H "X-Admin-Token: <ADMIN_TOKEN>" https://<tên-service>.onrender.com/test-alert`.
-     Lấy `ADMIN_TOKEN` ở tab Environment của service.
+1. Render Dashboard → **New → Blueprint** → chọn repo `ict-concept`.
+2. Điền `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID` (giống `.env`). `ADMIN_TOKEN` được tạo tự động.
+3. Bấm **Apply**. Build xong, bot nạp dữ liệu khoảng 1–3 phút rồi gửi "🤖 ICT bot đã chạy".
+4. **Bắt buộc với gói Free: giữ cho bot không ngủ.** Render Free tắt service sau 15 phút không có request vào. Bot tự gọi Binance/Telegram không tính là có request.
+   - Tạo monitor trên [UptimeRobot](https://uptimerobot.com) (miễn phí).
+   - Loại **Keyword**, URL `https://<tên-service>.onrender.com/health`, chu kỳ **5 phút**.
+   - Keyword `"healthy":true`, báo động khi **không** thấy keyword.
+   - Monitor vừa giữ bot thức, vừa báo khi bot có vấn đề.
+5. Gửi tin thử: `curl -X POST -H "X-Admin-Token: <ADMIN_TOKEN>" https://<tên-service>.onrender.com/test-alert`.
 
-Lưu ý:
-- **Không dùng region Mỹ**: Binance chặn IP Mỹ (HTTP 451), bot sẽ không lấy được nến BTC.
-- **Gói Free không phù hợp**:
-  - Service ngủ sau 15 phút không có request, nên bot sẽ bỏ lỡ setup.
-  - Free không có disk, nên mỗi lần restart sẽ mất lịch sử và có thể gửi lại setup đang còn hiệu lực.
-- Chỉ chạy **1 instance**. Nếu chạy 2 instance, mỗi tin sẽ bị gửi 2 lần.
-- `/status`, `/signals`, `/stats` để public chỉ đọc, không lộ token. `/test-alert` bắt buộc có `ADMIN_TOKEN`.
+Giới hạn của gói Free:
+- **Không có disk**: SQLite nằm ở `/tmp`, mất mỗi lần deploy hoặc restart. `/signals` và `/stats` chỉ tính từ lần khởi động gần nhất.
+- Để không gửi lại setup cũ sau restart, `STARTUP_RESEND_MAX_MIN=30` được bật:
+  - Setup xuất hiện **hơn 30 phút** trước khi khởi động: không gửi lại, chỉ tiếp tục theo dõi. Tin khớp, TP hoặc SL vẫn được gửi, nhưng không reply vào tin setup cũ.
+  - Setup **mới trong 30 phút**: vẫn gửi kèm "(phát hiện khi khởi động)", vì có thể đã xuất hiện lúc bot đang restart. Nếu setup này đã được gửi ngay trước khi restart thì có thể bị gửi trùng 1 lần.
+- Mỗi lần restart, channel nhận lại tin "🤖 ICT bot đã chạy". Nhờ vậy bạn biết bot vừa khởi động lại.
+- Mỗi tháng có 750 giờ miễn phí, đủ cho **1** service chạy 24/7. Đừng tạo thêm service Free khác chạy liên tục.
+- **Không dùng region Mỹ**: Binance chặn IP Mỹ (HTTP 451).
+- Chỉ chạy 1 instance.
+
+Nâng lên Starter (khoảng 7 USD/tháng): trong `render.yaml` đổi `plan: starter`, thêm `disk` (mountPath `/var/data`), đặt `DB_PATH=/var/data/bot_signals.sqlite` và `STARTUP_RESEND_MAX_MIN=0`. Khi đó không cần UptimeRobot để giữ bot thức.
 
 ## API
 

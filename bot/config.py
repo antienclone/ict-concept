@@ -61,6 +61,10 @@ class Settings:
     warmup_bars: int = field(default_factory=lambda: int(os.getenv("WARMUP_BARS", "3000")))
     send_charts: bool = field(default_factory=lambda: _bool("SEND_CHARTS", True))
     send_sweep_alerts: bool = field(default_factory=lambda: _bool("SEND_SWEEP_ALERTS", False))
+    # Khi khởi động: setup còn hiệu lực mà DB chưa có -> chỉ gửi nếu xuất hiện trong N phút gần đây.
+    # 0 = luôn gửi (server có disk). Render Free (không disk, DB mất mỗi lần restart) nên đặt ~30
+    # để không gửi lại setup đã gửi trước khi restart.
+    startup_resend_max_min: int = field(default_factory=lambda: int(os.getenv("STARTUP_RESEND_MAX_MIN", "0") or 0))
     db_path: str = field(default_factory=lambda: os.getenv("DB_PATH", str(ROOT / "bot_signals.sqlite")))
     # OANDA v20 API (tuỳ chọn, thay cho BingX)
     oanda_token: str = field(default_factory=lambda: os.getenv("OANDA_TOKEN", ""))
