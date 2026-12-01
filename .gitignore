@@ -1,0 +1,31 @@
+# Bí mật — KHÔNG BAO GIỜ commit
+.env
+.env.*
+!.env.example
+
+# Dữ liệu backtest (tải lại được bằng script) & kết quả (chạy lại là sinh ra)
+data/
+results/
+
+# Dữ liệu chạy của bot
+*.sqlite
+*.sqlite-journal
+*.db
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Log / file tạm
+*.log
+*.tmp*
+nohup.out
+
+# Editor / hệ điều hành
+.vscode/
+.idea/
+.DS_Store
