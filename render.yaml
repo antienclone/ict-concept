@@ -1,0 +1,35 @@
+# Render Blueprint: Dashboard -> New -> Blueprint -> chọn repo này.
+# Biến có sync:false (token, chat id) sẽ được hỏi khi tạo, KHÔNG ghi vào git.
+services:
+  - type: web
+    name: ict-alert-bot
+    runtime: python
+    region: frankfurt          # KHÔNG chọn region Mỹ: Binance chặn IP Mỹ (HTTP 451)
+    plan: starter              # free sẽ ngủ sau 15 phút không có request -> bỏ lỡ setup
+    buildCommand: pip install -r requirements-bot.txt
+    startCommand: python -m bot
+    healthCheckPath: /health
+    numInstances: 1            # chỉ 1 instance, chạy 2 cái sẽ gửi tin trùng
+    disk:                      # giữ SQLite qua các lần deploy/restart (không gửi trùng setup)
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: HOST
+        value: 0.0.0.0
+      - key: DB_PATH
+        value: /var/data/bot_signals.sqlite
+      - key: MPLCONFIGDIR
+        value: /tmp/mpl
+      - key: PRESET
+        value: v5
+      - key: DRY_RUN
+        value: "false"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true

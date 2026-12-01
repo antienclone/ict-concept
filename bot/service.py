@@ -44,6 +44,7 @@ class Service:
         self.providers: dict = {}
         self.syms: dict[str, SymbolState] = {}
         self.started_at = time.time()
+        self.last_loop = 0.0  # lần cuối vòng lặp poll chạy xong -> /health biết bot còn chạy không
         self.ready = False
         self._task: Optional[asyncio.Task] = None
         self._err_sent: dict[str, float] = {}
@@ -272,6 +273,7 @@ class Service:
                     ss.last_error = None
                 except Exception as e:  # noqa: BLE001
                     await self._report_error(spec.name, ss, e)
+            self.last_loop = time.time()
             await asyncio.sleep(self.st.poll_seconds)
 
     def start(self) -> None:
@@ -282,6 +284,57 @@ class Service:
             self._task.cancel()
         await self.tg.close()
         self.pool.shutdown(wait=False)
+
+    @staticmethod
+    def _market_open(name: str, now: datetime) -> bool:
+        """BTC chạy 24/7. Forex nghỉ khoảng Thứ 6 21:00 UTC tới Chủ nhật 22:00 UTC (nới rộng để khỏi báo nhầm)."""
+        if name == "BTCUSDT":
+            return True
+        wd, h = now.weekday(), now.hour
+        if wd == 5 or (wd == 4 and h >= 21) or (wd == 6 and h < 23):
+            return False
+        return True
+
+    def health(self) -> tuple[bool, dict]:
+        """
+        alive   = vòng lặp nền còn chạy (False -> HTTP 503, Render sẽ tự restart).
+        healthy = alive + mọi cặp có dữ liệu mới (thị trường mở mà trễ > 30 phút, hoặc đang lỗi -> issues).
+        """
+        now = time.time()
+        task_ok = self._task is not None and not self._task.done()
+        loop_age = now - self.last_loop if self.last_loop else None
+        stuck = self.ready and loop_age is not None and loop_age > max(300, self.st.poll_seconds * 20)
+        alive = task_ok and not stuck
+        issues: list[str] = []
+        if not task_ok:
+            issues.append("vòng lặp nền đã dừng")
+        elif stuck:
+            issues.append(f"vòng lặp không chạy {int(loop_age)}s")
+        if not self.ready:
+            issues.append("đang warmup")
+        dt = datetime.now(timezone.utc)
+        syms = {}
+        for spec in self.st.symbols:
+            ss = self.syms.get(spec.name)
+            if ss is None:
+                err = self.warmup_errors.get(spec.name)
+                syms[spec.name] = {"ok": False, "error": err}
+                if self.ready:
+                    issues.append(f"{spec.name}: chưa warmup được ({(err or '')[:80]})")
+                continue
+            delay = round((now * 1000 - ss.runner.last_t) / 60000 - 15, 1) if ss.runner.last_t else None
+            open_ = self._market_open(spec.name, dt)
+            ok = ss.last_error is None and (not open_ or delay is None or delay <= 30)
+            syms[spec.name] = {"ok": ok, "data_delay_min": delay, "market_open": open_, "error": ss.last_error}
+            if ss.last_error:
+                issues.append(f"{spec.name}: {ss.last_error[:80]}")
+            elif not ok:
+                issues.append(f"{spec.name}: dữ liệu trễ {delay} phút")
+        body = {"ok": alive, "healthy": alive and self.ready and not issues, "ready": self.ready,
+                "uptime_s": int(now - self.started_at),
+                "last_loop_s_ago": round(loop_age, 1) if loop_age is not None else None,
+                "issues": issues, "symbols": syms}
+        return alive, body
 
     def status(self) -> dict:
         out = {"ready": self.ready, "preset": self.st.preset, "uptime_s": int(time.time() - self.started_at),

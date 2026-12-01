@@ -49,17 +49,42 @@ Kỳ vọng từ backtest: khoảng 3.5 setup/tháng cho cả rổ, WR khoảng 
    ```
    Trên Mac có thể để chạy trong `tmux`/`screen`, nhưng máy ngủ thì bot dừng. Khi bật lại, bot sẽ báo bù (xem phần Lưu ý).
 
+## Deploy lên Render
+
+Repo có sẵn `render.yaml`, cấu hình gồm:
+- Web Service gói Starter, region Frankfurt
+- Disk 1GB để lưu SQLite
+- Có kiểm tra health
+
+Các bước:
+1. Render Dashboard → **New → Blueprint** → kết nối GitHub → chọn repo `ict-concept`.
+2. Render sẽ hỏi `TELEGRAM_BOT_TOKEN` và `TELEGRAM_CHAT_ID`, điền giống `.env`. `ADMIN_TOKEN` được tạo tự động.
+3. Bấm **Apply**. Build xong, bot nạp dữ liệu khoảng 1–2 phút rồi gửi "🤖 ICT bot đã chạy" lên channel.
+4. Kiểm tra:
+   - Mở `https://<tên-service>.onrender.com/health`. Bình thường sẽ thấy `"healthy": true, "issues": []`.
+   - Theo dõi 24/7: dùng UptimeRobot (miễn phí), loại Keyword, URL `/health`, báo động khi **không** có chữ `"healthy":true`.
+   - Gửi tin thử: `curl -X POST -H "X-Admin-Token: <ADMIN_TOKEN>" https://<tên-service>.onrender.com/test-alert`.
+     Lấy `ADMIN_TOKEN` ở tab Environment của service.
+
+Lưu ý:
+- **Không dùng region Mỹ**: Binance chặn IP Mỹ (HTTP 451), bot sẽ không lấy được nến BTC.
+- **Gói Free không phù hợp**:
+  - Service ngủ sau 15 phút không có request, nên bot sẽ bỏ lỡ setup.
+  - Free không có disk, nên mỗi lần restart sẽ mất lịch sử và có thể gửi lại setup đang còn hiệu lực.
+- Chỉ chạy **1 instance**. Nếu chạy 2 instance, mỗi tin sẽ bị gửi 2 lần.
+- `/status`, `/signals`, `/stats` để public chỉ đọc, không lộ token. `/test-alert` bắt buộc có `ADMIN_TOKEN`.
+
 ## API
 
 | Endpoint | Nội dung |
 |---|---|
-| `GET /health` | bot còn sống |
+| `GET /health` | `ok`: vòng lặp còn chạy (nếu chết/treo trả **HTTP 503**, Render tự restart). `healthy`: mọi cặp có dữ liệu mới, nếu không thì xem `issues` (forex nghỉ cuối tuần không tính là lỗi) |
 | `GET /status` | từng cặp: nến cuối, độ trễ dữ liệu, lệnh chờ / vị thế ảo, biến động, CRT, lỗi gần nhất |
 | `GET /signals?limit=50` | các tín hiệu gần nhất (lưu trong `bot_signals.sqlite`) |
 | `GET /stats` | thống kê forward test: WR, tổng R, theo từng cặp |
 | `POST /test-alert` | gửi tin thử |
 
-Mặc định bot chỉ nghe `127.0.0.1`. Đừng mở cổng ra internet.
+Mặc định bot chỉ nghe `127.0.0.1`. Khi chạy public (Render), `HOST=0.0.0.0` và nên đặt `ADMIN_TOKEN`.
 
 ## Lưu ý
 
