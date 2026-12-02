@@ -4,7 +4,7 @@ Bot chỉ **gửi cảnh báo**, không tự vào lệnh. Mô hình: preset `v5`
 
 | Dữ liệu | Nguồn | Ghi chú |
 |---|---|---|
-| BTC | Binance spot | không cần key, đúng dữ liệu backtest |
+| BTC | Binance spot (`data-api.binance.vision`) | không cần key, đúng dữ liệu backtest. Bot chỉ gọi API khi nến 15m đóng, khoảng 4 lần/giờ mỗi cặp |
 | EURUSD, GBPUSD, AUDUSD, NZDUSD | **BingX perpetual** (`NCFXEUR2USD-USDT`...) | không cần key; lịch sử từ 23/08/2026 |
 
 Chạy được trên **macOS, Linux, Windows**, không cần key dữ liệu, không cần mở phần mềm trading nào. Chỉ cần token Telegram.
@@ -18,7 +18,7 @@ Chạy được trên **macOS, Linux, Windows**, không cần key dữ liệu, k
 | 🎯 TP / 🛑 SL | Kết quả tính bằng R, chưa trừ phí |
 | ⌛ / ⏭ / ♻️ | Lệnh chờ hết hạn / giá chạy tới TP trước khi khớp / bị setup mới thay thế |
 | ℹ️ | Có setup mới nhưng lệnh trước còn mở, nên bỏ qua (giống backtest) |
-| ⚠️ | Lỗi nguồn dữ liệu (mỗi cặp tối đa 1 tin / 30 phút). Bot vẫn chạy và tự thử lại |
+| ⚠️ / ✅ | Lỗi nguồn dữ liệu **kéo dài ≥ 10 phút** (`ERROR_ALERT_MIN`), mỗi cặp tối đa 1 tin / 30 phút. Lỗi chập chờn tự hết thì không báo. Khi nguồn hoạt động lại thì gửi ✅ |
 
 Logic từng nến **giống hệt backtest**: `python3 -m bot.replay_test` chạy bot trên dữ liệu lịch sử, kết quả khớp 100% với backtest trên cả 5 cặp.
 Kỳ vọng từ backtest: khoảng 3.5 setup/tháng cho cả rổ, WR khoảng 37%, RR khoảng 4. Chuỗi thua 8–10 lệnh liên tiếp là bình thường.

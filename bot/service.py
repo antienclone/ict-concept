@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from bot.charts import setup_chart
 from bot.config import Settings, SymbolSpec
 from bot.engine import LiveRunner
-from bot.providers import BinanceProvider, BingXProvider, MT5Provider, OandaProvider
+from bot.providers import BinanceProvider, BingXProvider, MT5Provider, OandaProvider, RateLimited
 from bot.storage import FINAL, Store
 from bot.telegram import Telegram
 from ict.detector import Setup
@@ -33,6 +33,9 @@ class SymbolState:
         self.spec, self.runner, self.digits = spec, runner, digits
         self.last_error: Optional[str] = None
         self.last_error_sent = 0.0
+        self.next_poll = 0.0                 # chưa tới giờ có nến mới -> không gọi API
+        self.fail_since: Optional[float] = None  # lỗi liên tục từ lúc nào (chỉ báo Telegram khi kéo dài)
+        self.fail_alerted = False
 
 
 class Service:
@@ -49,6 +52,8 @@ class Service:
         self._task: Optional[asyncio.Task] = None
         self._err_sent: dict[str, float] = {}
         self.warmup_errors: dict[str, str] = {}
+        self._warmup_fail_since: dict[str, float] = {}
+        self._warmup_next: dict[str, float] = {}
 
     # ------------------------------------------------------------ provider
     async def _call(self, fn, *args):
@@ -240,25 +245,61 @@ class Service:
 
     # ------------------------------------------------------------ loop
     async def _poll_symbol(self, ss: SymbolState) -> None:
+        """
+        Chỉ gọi API khi có thể đã có nến mới: nến [last_t, last_t+15m) đã xử lý -> nến kế tiếp đóng lúc last_t+30m.
+        Trước đây gọi mỗi 10s (≈90 lần / nến) -> Binance 429 trên IP dùng chung của Render.
+        """
+        now = time.time()
+        if now < ss.next_poll:
+            return
+        due = (ss.runner.last_t + 2 * M15) / 1000 + 3  # +3s chờ sàn chốt nến
+        if now < due:
+            ss.next_poll = due
+            return
         prov = await self._provider(ss.spec.source)
-        behind = int((time.time() * 1000 - ss.runner.last_t) / M15) + 3
+        behind = int((now * 1000 - ss.runner.last_t) / M15) + 3
         n = min(max(behind, 5), self.st.warmup_bars)
         bars = await self._call(prov.closed_bars, ss.spec.ticker, n)
-        for b in bars:
-            if b.t > ss.runner.last_t:
-                await self._handle_live(ss, ss.runner.step(b))
+        new = [b for b in bars if b.t > ss.runner.last_t]
+        for b in new:
+            await self._handle_live(ss, ss.runner.step(b))
+        if not new:
+            # sàn chưa có nến mới: vài phút đầu hỏi lại mỗi 15s; lâu hơn (nghỉ cuối tuần/lễ) thì thưa dần
+            late = now - due
+            ss.next_poll = now + (15 if late < 300 else 60 if late < 3600 else 300)
 
     async def _report_error(self, name: str, ss: Optional[SymbolState], e: Exception) -> None:
-        """Log mọi lỗi, nhưng mỗi cặp chỉ báo Telegram tối đa 1 lần / 30 phút (kể cả khi warmup lỗi lặp lại)."""
+        """
+        Log mọi lỗi. Chỉ báo Telegram khi lỗi KÉO DÀI >= ERROR_ALERT_MIN phút (lỗi chập chờn của sàn tự hết thì im lặng),
+        và mỗi cặp tối đa 1 tin / 30 phút. Hết lỗi sau khi đã báo -> gửi tin ✅.
+        """
         msg = f"{type(e).__name__}: {e}"
         log.error("%s lỗi: %s", name, msg)
+        now = time.time()
+        if isinstance(e, RateLimited) and ss is not None:
+            ss.next_poll = now + e.retry_after
         if ss is not None:
             ss.last_error = msg
-        self.warmup_errors[name] = msg if ss is None else self.warmup_errors.get(name)
-        if time.time() - self._err_sent.get(name, 0) < 1800:
+            ss.fail_since = ss.fail_since or now
+            since = ss.fail_since
+        else:
+            self.warmup_errors[name] = msg
+            since = self._warmup_fail_since.setdefault(name, now)
+        if now - since < self.st.error_alert_min * 60:
             return
-        self._err_sent[name] = time.time()
-        await self.tg.send(f"⚠️ Bot lỗi ({name}): <code>{msg[:300]}</code>\n<i>Bot vẫn chạy và tự thử lại.</i>")
+        if now - self._err_sent.get(name, 0) < 1800:
+            return
+        self._err_sent[name] = now
+        if ss is not None:
+            ss.fail_alerted = True
+        mins = int((now - since) / 60)
+        await self.tg.send(f"⚠️ Bot lỗi ({name}, đã {mins} phút): <code>{msg[:300]}</code>\n"
+                           f"<i>Bot vẫn chạy và tự thử lại.</i>")
+
+    async def _poll_ok(self, ss: SymbolState) -> None:
+        if ss.fail_alerted:
+            await self.tg.send(f"✅ {ss.spec.name}: nguồn dữ liệu đã hoạt động lại.")
+        ss.last_error, ss.fail_since, ss.fail_alerted = None, None, False
 
     async def run(self) -> None:
         names = ", ".join(f"{s.name}({s.source})" for s in self.st.symbols)
@@ -274,13 +315,17 @@ class Service:
             for spec in self.st.symbols:
                 ss = self.syms.get(spec.name)
                 try:
-                    if ss is None:  # warmup lỗi trước đó -> thử lại
+                    if ss is None:  # warmup lỗi trước đó -> thử lại (warmup tải 3000 nến -> giãn 2 phút / lần)
+                        if time.time() < self._warmup_next.get(spec.name, 0):
+                            continue
+                        self._warmup_next[spec.name] = time.time() + 120
                         await self._warmup(spec)
                         self.warmup_errors.pop(spec.name, None)
+                        self._warmup_fail_since.pop(spec.name, None)
                         await self.tg.send(f"✅ {spec.name}: đã kết nối lại nguồn dữ liệu, bắt đầu theo dõi.")
                         continue
                     await self._poll_symbol(ss)
-                    ss.last_error = None
+                    await self._poll_ok(ss)
                 except Exception as e:  # noqa: BLE001
                     await self._report_error(spec.name, ss, e)
             self.last_loop = time.time()

@@ -21,9 +21,20 @@ log = logging.getLogger("bot.providers")
 M15_MS = 15 * 60 * 1000
 
 
+class RateLimited(RuntimeError):
+    """Nguồn dữ liệu báo vượt giới hạn tần suất -> service tạm ngừng gọi cặp này retry_after giây."""
+    def __init__(self, msg: str, retry_after: float = 60):
+        super().__init__(msg)
+        self.retry_after = retry_after
+
+
 class BinanceProvider:
     name = "binance"
-    BASE = "https://api.binance.com/api/v3/klines"
+    # data-api.binance.vision: endpoint chỉ dữ liệu thị trường của Binance, cùng dữ liệu với api.binance.com
+    BASE = "https://data-api.binance.vision/api/v3/klines"
+
+    def __init__(self):
+        self.s = requests.Session()
 
     def digits(self, ticker: str) -> int:
         return 2
@@ -33,15 +44,19 @@ class BinanceProvider:
         end = now
         out: list[list] = []
         while len(out) < count + 1:
-            r = requests.get(self.BASE, params={"symbol": ticker, "interval": "15m", "endTime": end,
-                                                "limit": 1000}, timeout=20)
+            limit = min(count + 1 - len(out), 1000)  # poll thường chỉ cần vài nến -> weight thấp nhất
+            r = self.s.get(self.BASE, params={"symbol": ticker, "interval": "15m", "endTime": end,
+                                              "limit": limit}, timeout=20)
+            if r.status_code in (418, 429):
+                wait = float(r.headers.get("Retry-After") or 60)
+                raise RateLimited(f"Binance {ticker}: HTTP {r.status_code} (giới hạn tần suất), nghỉ {wait:.0f}s", wait)
             r.raise_for_status()
             chunk = r.json()
             if not chunk:
                 break
             out = chunk + out
             end = chunk[0][0] - 1
-            if len(chunk) < 1000:
+            if len(chunk) < limit:
                 break
         bars = [Bar(int(k[0]), float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5]))
                 for k in out if int(k[6]) < now]
@@ -70,8 +85,11 @@ class BingXProvider:
             raise RuntimeError(f"BingX không có contract {ticker}")
         return self._prec[ticker]
 
-    def _page(self, ticker: str, end_ms: int | None) -> list[dict]:
-        params = {"symbol": ticker, "interval": "15m", "limit": self.LIMIT}
+    # lỗi tạm thời phía BingX (vd 109500 "quote service unavailable") -> thử lại vài lần
+    TRANSIENT = {109500, 100500, 100503}
+
+    def _page(self, ticker: str, end_ms: int | None, limit: int = LIMIT) -> list[dict]:
+        params = {"symbol": ticker, "interval": "15m", "limit": limit}
         if end_ms is not None:
             params["endTime"] = end_ms
         for attempt in range(6):
@@ -80,11 +98,15 @@ class BingXProvider:
             if j.get("code") == 0:
                 time.sleep(0.15)  # giãn request khi phân trang
                 return j.get("data") or []
-            if j.get("code") in (100410, 429) or r.status_code == 429:  # rate limit -> chờ rồi thử lại
+            code = j.get("code")
+            if code in (100410, 429) or r.status_code == 429:  # rate limit -> chờ rồi thử lại
                 time.sleep(1.0 * (attempt + 1))
                 continue
-            raise RuntimeError(f"BingX {ticker} lỗi {j.get('code')}: {j.get('msg')}")
-        raise RuntimeError(f"BingX {ticker}: bị giới hạn tần suất, thử lại sau")
+            if (code in self.TRANSIENT or r.status_code >= 500) and attempt < 2:
+                time.sleep(2.0 * (attempt + 1))
+                continue
+            raise RuntimeError(f"BingX {ticker} lỗi {code}: {j.get('msg')}")
+        raise RateLimited(f"BingX {ticker}: bị giới hạn tần suất", 60)
 
     def closed_bars(self, ticker: str, count: int) -> list[Bar]:
         now = int(time.time() * 1000)
@@ -95,7 +117,8 @@ class BingXProvider:
         for _ in range(count // 300 + 10):
             if len(bars) >= count + 1:
                 break
-            chunk = self._page(ticker, end)
+            # trang đầu chỉ cần count+2 nến (poll thường ~5 nến); BingX trả cả nến đang chạy
+            chunk = self._page(ticker, end, min(count + 2, self.LIMIT) if end is None else self.LIMIT)
             if not chunk:
                 break
             for k in chunk:

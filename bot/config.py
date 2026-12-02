@@ -65,6 +65,8 @@ class Settings:
     # 0 = luôn gửi (server có disk). Render Free (không disk, DB mất mỗi lần restart) nên đặt ~30
     # để không gửi lại setup đã gửi trước khi restart.
     startup_resend_max_min: int = field(default_factory=lambda: int(os.getenv("STARTUP_RESEND_MAX_MIN", "0") or 0))
+    # chỉ báo lỗi nguồn dữ liệu lên Telegram khi lỗi liên tục >= N phút (lỗi chập chờn của sàn thì bỏ qua)
+    error_alert_min: int = field(default_factory=lambda: int(os.getenv("ERROR_ALERT_MIN", "10") or 10))
     db_path: str = field(default_factory=lambda: os.getenv("DB_PATH", str(ROOT / "bot_signals.sqlite")))
     # OANDA v20 API (tuỳ chọn, thay cho BingX)
     oanda_token: str = field(default_factory=lambda: os.getenv("OANDA_TOKEN", ""))
